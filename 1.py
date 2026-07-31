@@ -91,7 +91,7 @@ def print_banner():
  | |_) |/ _ \ / _ \| __| / _ \ | '_ \  | | '_ ` _ \  
  |  _ <| (_) | (_) | |_ / ___ \| | | | | | | | | | | 
  |_| \_\\___/ \___/ \__/_/   \_\_| |_| |_|_| |_| |_| 
-\033[0m\033[1;33m      Magisk Boot Animation Generator v1.4 by \033[0m
+\033[0m\033[1;33m      Magisk Boot Animation Generator v1.5 by \033[0m
     """
     print(banner)
 
@@ -127,7 +127,6 @@ def check_root_and_env():
         subprocess.run(["termux-setup-storage"])
 
 def get_screen_resolution(input_file):
-    # Попытка автоматически узнать разрешение экрана через wm size
     try:
         res = subprocess.run(["su", "-c", "wm size"], capture_output=True, text=True)
         if "Physical size:" in res.stdout:
@@ -138,7 +137,6 @@ def get_screen_resolution(input_file):
     except Exception:
         pass
 
-    # В противном случае читаем из медиафайла через ffprobe
     cmd = [
         "ffprobe", "-v", "error",
         "-select_streams", "v:0",
@@ -254,7 +252,7 @@ def build_magisk_module(bootanim_zip, vendor_info):
     
     module_dir = os.path.join(WORK_DIR, "module")
     
-    # Копирование под все пути выбраного вендора
+    # Копирование под все пути выбранного вендора
     for target_rel_path in vendor_info["paths"]:
         full_target_path = os.path.join(module_dir, target_rel_path)
         os.makedirs(os.path.dirname(full_target_path), exist_ok=True)
@@ -263,8 +261,8 @@ def build_magisk_module(bootanim_zip, vendor_info):
     prop_content = (
         "id=custom_bootanimation\n"
         "name=Custom Boot Animation\n"
-        "version=v1.4\n"
-        "versionCode=1\n"
+        "version=v1.5\n"
+        "versionCode=2\n"
         "author=t.me/Rus_Pon\n"
         f"description=Кастомная бут-анимация для {vendor_info['name']}.\n"
     )
@@ -273,6 +271,67 @@ def build_magisk_module(bootanim_zip, vendor_info):
         
     with open(os.path.join(module_dir, "service.sh"), "w", newline="\n") as f:
         f.write("#!/system/bin/sh\n")
+
+    # Генерация подробного customize.sh
+    customize_content = """#!/sbin/sh
+
+ui_print "--------------------------------------"
+ui_print "[>] BootAnim Generator v1.5"
+ui_print "[>] Проверка окружения и файлов..."
+
+# 1. Проверка переменной окружения
+if [ -z "$MODPATH" ]; then
+    ui_print "[!] ОШИБКА: Переменная MODPATH не задана."
+    ui_print "[!] Причина: Запуск вне среды Magisk/KSU/APatch."
+    abort "[-] Статус: Сбой установки [ERR_NO_MODPATH]"
+fi
+
+# 2. Проверка первого целевого файла
+FIRST_PATH="$(head -n 1 << 'EOF'
+"
+"""
+    # Динамически прописываем главный путь для проверки
+    primary_path = vendor_info["paths"][0]
+    customize_content = f"""#!/sbin/sh
+
+ui_print "--------------------------------------"
+ui_print "[>] BootAnim Generator v1.5"
+ui_print "[>] Проверка структуры модуля..."
+
+if [ -z "$MODPATH" ]; then
+    ui_print "[!] ОШИБКА: Запуск вне менеджмента Root-модулей."
+    abort "[-] Статус: Сбой [ERR_NO_MODPATH]"
+fi
+
+TARGET_FILE="$MODPATH/{primary_path}"
+
+if [ ! -f "$TARGET_FILE" ]; then
+    ui_print "[!] ОШИБКА: Не найден целевой bootanimation.zip!"
+    ui_print "[!] Ожидался путь: {primary_path}"
+    ui_print "[!] Причина: Сбой при упаковке модуля."
+    abort "[-] Статус: Сбой установки [ERR_MISSING_ANIMATION]"
+fi
+
+FILE_SIZE=$(stat -c%s "$TARGET_FILE" 2>/dev/null || echo 0)
+if [ "$FILE_SIZE" -lt 1000 ]; then
+    ui_print "[!] ОШИБКА: Файл анимации поврежден или пуст."
+    ui_print "[!] Размер файла: $FILE_SIZE байт."
+    abort "[-] Статус: Сбой установки [ERR_EMPTY_FILE]"
+fi
+
+ui_print "[>] Настройка прав доступа (0644)..."
+"""
+    for p in vendor_info["paths"]:
+        customize_content += f'if [ -f "$MODPATH/{p}" ]; then set_perm "$MODPATH/{p}" 0 0 0644; fi\n'
+
+    customize_content += """
+ui_print "[+] УСПЕШНО: Бут-анимация успешно применена!"
+ui_print "[!] Перезагрузите устройство."
+ui_print "--------------------------------------"
+"""
+
+    with open(os.path.join(module_dir, "customize.sh"), "w", newline="\n") as f:
+        f.write(customize_content)
 
     output_zip = os.path.join(DOWNLOADS_DIR, "BootAnimation_Magisk_Module.zip")
     if os.path.exists(output_zip):
@@ -296,10 +355,8 @@ def main():
         
     print(f"\n\033[1;32m[+] Исходный файл:\033[0m {os.path.basename(input_file)}")
     
-    # Определение параметров разрешения
     w, h = get_screen_resolution(input_file)
     
-    # 1. Выбор чипсета
     print("\n\033[1;33m[1] Выберите платформу / чипсет устройства:\033[0m")
     for key, data in PRESETS.items():
         print(f"  \033[1;36m[{key}]\033[0m {data['name']} (FPS: {data['fps']})")
@@ -307,7 +364,6 @@ def main():
     choice_preset = input("\n\033[1mВведите цифру (1-4) [по умолчанию 1]: \033[0m").strip()
     preset = PRESETS.get(choice_preset, PRESETS["1"])
     
-    # 2. Выбор вендора
     print("\n\033[1;33m[2] Выберите производителя / оболочку телефона:\033[0m")
     for key, data in VENDOR_PATHS.items():
         print(f"  \033[1;36m[{key}]\033[0m {data['name']}")
@@ -326,7 +382,7 @@ def main():
     clean_work_dir()
     
     print("\n" + "="*55)
-    print(f"\033[1;32m[УСПЕХ] Модуль «Custom Boot Animation» скомппилирован!\033[0m")
+    print(f"\033[1;32m[УСПЕХ] Модуль «Custom Boot Animation» скомпилирован!\033[0m")
     print(f"\033[1;37mПуть к файлу:\033[0m \033[1;34m{final_module}\033[0m")
     print("="*55)
     print("\033[1;33m  ★ Автор: \033[1;36mVexx \033[1;30m(\033[1;34mt.me/Rus_Pon\033[1;30m)\033[0m")
@@ -342,6 +398,7 @@ if __name__ == "__main__":
 
 # ==========================================
 #  bootanim-generator
-#  Created by: Vexx (@Rus_Pon)
+#  Created by: Vexx (t.me/Rus_Pon)
 #  GitHub: https://github.com/iliaruskiy
 # ==========================================
+d
