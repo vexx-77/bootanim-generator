@@ -20,7 +20,7 @@
  2. **Скачивание скрипта:**
    Склонируйте репозиторий к себе в Termux:
 ```bash
-   git clone https://github.com/iliaruskiy/bootanim-generator.git
+   git clone https://github.com/vexx-77/bootanim-generator.git
 ```
 ```bash
    cd bootanim-generator
